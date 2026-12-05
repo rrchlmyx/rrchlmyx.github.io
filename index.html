@@ -534,12 +534,13 @@ function statusBadge(s){var m={'正常':'b-ok','失效':'','停机':'b-warn','�
 
 /* ========== 优惠券核销 ========== */
 // 商品类型「优惠券」或权益/其他填写了面额，即按优惠券发放。可选包复用已有商品行，可在行上覆盖面额。
-// 核销跟随包的立即生效 / 下周期生效：预约未生效不发放；包生效后才可核销。「核销生效」只是业务名称，不是第三种生效方式。
+// 核销跟随包的立即生效 / 下周期生效：预约未生效不发放；包生效后才可核销。「核销生效」只是业务名称，不是第三种生效方式。券是否已到生效日/已过期用 orderDay()，与立即生效订购日一致。
 function isCouponProd(p){return !!(p&&(p.type==='优惠券'||((p.type==='权益'||p.type==='其他')&&num(p.couponAmt)>0)))}
 function itemCouponFace(it,p){if(it&&num(it.couponAmt)>0)return r2(num(it.couponAmt));if(p&&num(p.couponAmt)>0)return r2(num(p.couponAmt));return 0}
 function isCouponItem(it,p){return itemCouponFace(it,p)>0||isCouponProd(p)}
 function couponLeft(cp){return r2(Math.max(0,num(cp&&cp.face)-num(cp&&cp.used)))}
-function couponState(cp){if(!cp)return '不存在';if(cp.voided&&couponLeft(cp)>0)return '已作废';if(couponLeft(cp)<=0)return '已核销';var d=simDay();if(cp.start&&d<cp.start)return '未生效';if(cp.end&&d>cp.end)return '已过期';if(num(cp.used)>0)return '部分核销';return '未核销'}
+// 未生效/已过期跟立即生效同一「当前日」：orderDay()=max(模拟日期, 墙上日期)。账期仍停在上月、S.day 被补成月初时，不能用 simDay() 把当天订的券判成未生效。
+function couponState(cp){if(!cp)return '不存在';if(cp.voided&&couponLeft(cp)>0)return '已作废';if(couponLeft(cp)<=0)return '已核销';var d=orderDay();if(cp.start&&d<cp.start)return '未生效';if(cp.end&&d>cp.end)return '已过期';if(num(cp.used)>0)return '部分核销';return '未核销'}
 function couponUsable(c,cp){var st=couponState(cp);return st==='未核销'||st==='部分核销'}
 function couponWhy(c,cp){if(!c)return '客户不存在';if(!cp)return '优惠券不存在';if(c.status==='销户')return '已销户客户不能核销';if(isStopped(c))return STOP_MSG;if(c.status!=='在网')return '仅在网客户可核销';var st=couponState(cp);if(st==='已核销')return '该优惠券已核销，不能重复核销';if(st==='已作废')return '该优惠券已作废（来源业务已退订或变更），不能核销';if(st==='未生效')return '优惠券尚未生效（'+cp.start+' 起生效）';if(st==='已过期')return '优惠券已过期（有效期至 '+cp.end+'）';return ''}
 function makeCoupon(o){return {id:uid('CP'),pid:o.pid||'',aid:o.aid||'',planId:o.planId||'',src:o.src||'',srcName:o.srcName||'',name:o.name,face:r2(num(o.face)),used:0,start:o.start||'',end:o.end||'',endMonth:o.endMonth||(o.end?String(o.end).slice(0,7):''),t:nowStr(),history:[]}}

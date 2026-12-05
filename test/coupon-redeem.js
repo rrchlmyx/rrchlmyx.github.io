@@ -238,6 +238,63 @@ assert(!!cp, '出账后券记录仍在');
 assert(BSS.couponState(cp) === '已过期', '跨月后一次性券已过期，现 ' + BSS.couponState(cp) + '（end=' + cp.end + ' day=' + S().day + '）');
 throws(function () { BSS.redeemCoupon(c.id, cp.id, null, ''); }, /已过期/, '过期后不能核销');
 
+console.log('账期落后（2026-11 / 模拟日 11-01，墙上 12 月）：立即生效券 12-05～12-31 为未核销，当天可核');
+setup('2026-11');
+pushAddon({ id: 'AHEXIAO', name: '全球通卓越钻石卡5000元购机补助（核销生效）' });
+c = openCust('核销账期落后', '138-0000-9110');
+assert(S().month === '2026-11', '账期仍为 2026-11');
+assert(S().day === '2026-11-01', 'ensureFields 把模拟日补成月初，现 ' + S().day);
+assert(BSS.simDay() === '2026-11-01', 'simDay 仍是 11-01，现 ' + BSS.simDay());
+assert(BSS.today().indexOf('2026-12-') === 0, '墙上日期已进入 12 月，现 ' + BSS.today());
+assert(BSS.orderDay() === BSS.today(), 'orderDay 取墙上日期，现 ' + BSS.orderDay());
+BSS.orderAddon(c.id, 'AHEXIAO', [], null, 'now');
+c = BSS.byId(S().customers, c.id);
+cp = couponOf(c, 'AHEXIAO');
+assert(!!cp, '立即生效后已发放优惠券');
+assert(cp.start === BSS.today(), '券生效日跟订购日，现 ' + cp.start);
+assert(cp.end === '2026-12-31', '一次性当月有效到期 12-31，现 ' + cp.end);
+assert(BSS.couponState(cp) !== '未生效', '不能因 simDay 11-01 < start 12-05 判成未生效，现 ' + BSS.couponState(cp));
+assert(BSS.couponState(cp) === '未核销', '账期落后时当天订的券为未核销，现 ' + BSS.couponState(cp));
+assert(BSS.couponUsable(c, cp), '账期落后时当天可核销');
+assert(!BSS.couponWhy(c, cp), '没有不可核原因，现 ' + BSS.couponWhy(c, cp));
+r = BSS.redeemCoupon(c.id, cp.id, null, '账期未出账当天核销');
+c = BSS.byId(S().customers, c.id);
+cp = (c.coupons || [])[0];
+assert(r.status === '已核销' && BSS.couponLeft(cp) === 0, '账期落后时当天核销成功');
+
+console.log('过一天把模拟日推到墙上之后：未生效/过期跟较晚的模拟日');
+setup('2026-12', '2026-12-20');
+pushAddon({ id: 'AHEXIAO', name: '全球通卓越钻石卡5000元购机补助（核销生效）' });
+c = openCust('核销过一天', '138-0000-9111');
+assert(BSS.simDay() === '2026-12-20', '模拟日已过一天到 12-20');
+assert(BSS.orderDay() === '2026-12-20', 'orderDay 跟较晚的模拟日，现 ' + BSS.orderDay());
+BSS.orderAddon(c.id, 'AHEXIAO', [], null, 'now');
+c = BSS.byId(S().customers, c.id);
+cp = couponOf(c, 'AHEXIAO');
+assert(cp.start === '2026-12-20', '券窗口跟较晚的模拟日，现 ' + cp.start);
+assert(BSS.couponState(cp) === '未核销', '模拟日已到生效日，未核销');
+cp.end = '2026-12-10';
+assert(BSS.couponState(cp) === '已过期', '模拟日 12-20 晚于到期 12-10，已过期（不跟墙上 12-05）');
+throws(function () { BSS.redeemCoupon(c.id, cp.id, null, ''); }, /已过期/, '模拟日已过到期日不能核销');
+
+console.log('账期已到 2027-01、券到期 12-31：已过期（即使墙上仍是 12 月）');
+setup('2027-01');
+pushAddon({ id: 'AHEXIAO', name: '全球通卓越钻石卡5000元购机补助（核销生效）' });
+c = openCust('核销跨年过期', '138-0000-9112');
+assert(S().month === '2027-01', '账期 2027-01');
+assert(S().day === '2027-01-01', '模拟日 2027-01-01');
+assert(BSS.orderDay() === '2027-01-01', 'orderDay 跟较晚的模拟日 2027-01-01');
+c.coupons = [{
+  id: 'CPLAG', pid: 'P5000', aid: 'AHEXIAO', src: '可选包',
+  srcName: '全球通卓越钻石卡5000元购机补助（核销生效）',
+  name: '全球通卓越钻石卡5000元购机优惠券',
+  face: 5000, used: 0, start: '2026-12-05', end: '2026-12-31', endMonth: '2026-12',
+  t: '2026-12-05 10:00:00', history: []
+}];
+cp = c.coupons[0];
+assert(BSS.couponState(cp) === '已过期', '账期 2027-01 时 12-31 到期券为已过期，现 ' + BSS.couponState(cp));
+throws(function () { BSS.redeemCoupon(c.id, cp.id, null, ''); }, /已过期/, '出账进入 1 月后不能再核 12 月券');
+
 console.log('可选包行面额覆盖商品面额；退订作废未核销券');
 setup();
 S().products.push({
