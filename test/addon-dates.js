@@ -54,7 +54,7 @@ global.alert = function () {};
 var html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 var m = html.match(/<script>([\s\S]*)<\/script>/);
 if (!m) throw new Error('no script in index.html');
-var BSS = new Function('window', 'document', 'localStorage', m[1] + '\nreturn {getS:function(){return S},seed:seed,ensureFields:ensureFields,openAccount:openAccount,orderAddon:orderAddon,cancelAddon:cancelAddon,runBilling:runBilling,quota:quota,byId:byId,adActive:adActive,activeAddons:activeAddons,adHasActive:adHasActive,simDay:simDay,orderDay:orderDay,orderStamp:orderStamp,monthEndDate:monthEndDate,addMonthsM:addMonthsM,applyAddonTerm:applyAddonTerm,addonTermView:addonTermView,repairedAddonTerm:repairedAddonTerm,fixInvertedAddonDates:fixInvertedAddonDates,adValidLine:adValidLine,addonMonths:addonMonths,num:num,r2:r2,today:today};')(window, document, localStorage);
+var BSS = new Function('window', 'document', 'localStorage', m[1] + '\nreturn {getS:function(){return S},seed:seed,ensureFields:ensureFields,openAccount:openAccount,orderAddon:orderAddon,cancelAddon:cancelAddon,runBilling:runBilling,quota:quota,byId:byId,adActive:adActive,activeAddons:activeAddons,adHasActive:adHasActive,simDay:simDay,orderDay:orderDay,orderStamp:orderStamp,monthEndDate:monthEndDate,addMonthsM:addMonthsM,applyAddonTerm:applyAddonTerm,addonTermView:addonTermView,repairedAddonTerm:repairedAddonTerm,fixInvertedAddonDates:fixInvertedAddonDates,adValidLine:adValidLine,addonMonths:addonMonths,num:num,r2:r2,today:today,nextCycleDate:nextCycleDate,nextCycleDateFrom:nextCycleDateFrom,repairedPendingCycle:repairedPendingCycle,fixPastPendingCycles:fixPastPendingCycles};')(window, document, localStorage);
 
 var failed = 0;
 function assert(cond, msg) {
@@ -83,6 +83,9 @@ function throws(fn, re, msg) {
 function S() { return BSS.getS(); }
 function subOf(c, aid) {
   return (c.addons || []).filter(function (x) { return x.aid === aid; })[0];
+}
+function pendingOf(c, aid) {
+  return (c.pendingAddons || []).filter(function (p) { return p.aid === aid; })[0];
 }
 function assertTerm(x, msg) {
   var tv = BSS.addonTermView(x);
@@ -308,21 +311,106 @@ assert(!x.end && !x.endMonth, '未设有效期则无到期日');
 assert(BSS.adActive(x) === true, '长期有效，状态为生效中');
 assert(BSS.addonTermView(x).end === '', 'view 到期为空（展示为长期）');
 
-console.log('下周期生效：次月 1 日起算当月有效');
+console.log('下周期：账期 2026-11 + 墙上 12-05，不得预约已经过去的 2026-12-01');
 setup('2026-11', '2026-11-20');
-pushAddon({ id: 'ANEXT', name: '下周期一次性', cycle: '一次性' });
+pushAddon({ id: 'ANEXT', name: '全球通卓越钻石卡5000元购机补助（核销生效）', cycle: '一次性' });
 c = openCust('日期辛', '138-0000-9008');
+assert(S().month === '2026-11', '账期仍为 2026-11');
+assert(BSS.today().indexOf('2026-12-') === 0, '墙上日期已进入 12 月，现 ' + BSS.today());
+assert(BSS.orderDay() === BSS.today(), '订购日取墙上日期，现 ' + BSS.orderDay());
+assert(BSS.nextCycleDate() === '2027-01-01', '下周期为订购日次月 1 日 2027-01-01，现 ' + BSS.nextCycleDate());
+assert(BSS.nextCycleDate().indexOf('2026-12-') < 0, '下周期不得落在已经过去的 12 月');
+hint = BSS.adValidLine(BSS.byId(S().addons, 'ANEXT'), true);
+assert(hint.indexOf('2027-01-01') >= 0 && hint.indexOf('2027-01-31') >= 0, '预告为 2027-01-01～01-31：' + hint);
+assert(hint.indexOf('2026-12-01') < 0 && hint.indexOf('2026-12-31') < 0, '预告不再用已经过去的 12-01：' + hint);
 var p = BSS.orderAddon(c.id, 'ANEXT', [], null, 'next');
 c = BSS.byId(S().customers, c.id);
 assert(!subOf(c, 'ANEXT'), '本月未生效');
-assert(p.effDate === '2026-12-01', '预约 2026-12-01 生效，现 ' + p.effDate);
+assert(p.effDate === '2027-01-01', '预约 2027-01-01 生效，现 ' + p.effDate);
+assert(p.effMonth === '2027-01', 'effMonth 与生效日同月，现 ' + p.effMonth);
+assert(pendingOf(c, 'ANEXT').effDate === '2027-01-01', '存储的预约日也是 2027-01-01');
+BSS.runBilling();
+c = BSS.byId(S().customers, c.id);
+assert(S().month === '2026-12', '一次出账后账期 2026-12');
+assert(!subOf(c, 'ANEXT'), '账期刚到 12 月时预约仍未到期');
+assert(pendingOf(c, 'ANEXT').effDate === '2027-01-01', '仍预约 2027-01-01');
+BSS.runBilling();
+c = BSS.byId(S().customers, c.id);
+assert(S().month === '2027-01', '再出账后账期 2027-01');
+x = subOf(c, 'ANEXT');
+tv = assertTerm(x, '账期落后的下周期一次性');
+assert(tv.start === '2027-01-01', '下周期生效日为 2027-01-01，现 ' + tv.start);
+assert(tv.end === '2027-01-31', '一次性当月有效至 2027-01-31，现 ' + tv.end);
+assert(tv.active === true, '生效月为生效中');
+
+console.log('下周期：账期已与日历同步（2026-12 / 今天 12-05）仍是 2027-01-01');
+setup('2026-12', '2026-12-05');
+pushAddon({ id: 'ANEXT', name: '下周期一次性', cycle: '一次性' });
+c = openCust('日期辛2', '138-0000-9021');
+assert(BSS.nextCycleDate() === '2027-01-01', '同步账期下周期仍是次月 1 日，现 ' + BSS.nextCycleDate());
+p = BSS.orderAddon(c.id, 'ANEXT', [], null, 'next');
+c = BSS.byId(S().customers, c.id);
+assert(p.effDate === '2027-01-01' && p.effMonth === '2027-01', '预约 2027-01-01');
+assert(!subOf(c, 'ANEXT'), '本月未生效');
 BSS.runBilling();
 c = BSS.byId(S().customers, c.id);
 x = subOf(c, 'ANEXT');
-tv = assertTerm(x, '下周期一次性');
-assert(tv.start === '2026-12-01', '下周期生效日为次月 1 日，现 ' + tv.start);
-assert(tv.end === '2026-12-31', '从生效当月起算，至 12-31，现 ' + tv.end);
+tv = assertTerm(x, '同步账期下周期一次性');
+assert(tv.start === '2027-01-01' && tv.end === '2027-01-31', '从生效当月起算 01-01～01-31，现 ' + tv.start + '～' + tv.end);
 assert(tv.active === true, '生效月为生效中');
+
+console.log('过一天把模拟日推到订购日之后：下周期跟较晚模拟日所在月的次月 1 日');
+setup('2026-12', '2026-12-20');
+pushAddon({ id: 'ANEXT', name: '下周期一次性', cycle: '一次性' });
+c = openCust('日期辛3', '138-0000-9022');
+assert(BSS.simDay() === '2026-12-20' && BSS.today() === '2026-12-05', '模拟日 12-20 晚于墙上 12-05');
+assert(BSS.orderDay() === '2026-12-20', '订购日取较晚的模拟日');
+assert(BSS.nextCycleDate() === '2027-01-01', '模拟日仍在 12 月，下周期仍是 2027-01-01，现 ' + BSS.nextCycleDate());
+p = BSS.orderAddon(c.id, 'ANEXT', [], null, 'next');
+assert(p.effDate === '2027-01-01', '过一天后预约仍是 2027-01-01，现 ' + p.effDate);
+
+console.log('已存储下周期预约生效日早于订购日：按订购日次月 1 日纠正');
+setup('2026-11', '2026-11-01');
+pushAddon({ id: 'ANEXT', name: '全球通卓越钻石卡5000元购机补助（核销生效）', cycle: '一次性' });
+c = openCust('日期辛4', '138-0000-9023');
+c.pendingAddons = [{
+  id: 'PA-DIRTY', aid: 'ANEXT', effMonth: '2026-12', effDate: '2026-12-01',
+  t: '2026-12-05 14:31:00', op: '客服', camps: [], extra: {}
+}];
+c.pendingPlan = { planId: 'PL1', effDate: '2026-12-01', t: '2026-12-05 14:31:00', op: '客服', camps: [] };
+tv = BSS.repairedPendingCycle(c.pendingAddons[0]);
+assert(tv.effDate === '2027-01-01' && tv.effMonth === '2027-01', 'view 即纠正为 2027-01-01，现 ' + tv.effDate);
+BSS.ensureFields(S());
+c = BSS.byId(S().customers, c.id);
+assert(pendingOf(c, 'ANEXT').effDate === '2027-01-01' && pendingOf(c, 'ANEXT').effMonth === '2027-01', '存储纠正为 2027-01-01');
+assert(c.pendingPlan.effDate === '2027-01-01', '套餐下周期预约同样纠正，现 ' + c.pendingPlan.effDate);
+delete c.pendingPlan;
+BSS.runBilling();
+c = BSS.byId(S().customers, c.id);
+assert(!subOf(c, 'ANEXT') && pendingOf(c, 'ANEXT'), '出账到 12 月不提前生效');
+BSS.runBilling();
+c = BSS.byId(S().customers, c.id);
+x = subOf(c, 'ANEXT');
+tv = assertTerm(x, '纠正后的下周期预约生效');
+assert(tv.start === '2027-01-01' && tv.end === '2027-01-31', '纠正后从 1 月起算');
+
+console.log('真·次月预约（11-20 订 12-01）不因墙上已到 12-05 而改写');
+setup('2026-11', '2026-11-20');
+pushAddon({ id: 'ANEXT', name: '下周期一次性', cycle: '一次性' });
+c = openCust('日期辛5', '138-0000-9024');
+c.pendingAddons = [{
+  id: 'PA-GENUINE', aid: 'ANEXT', effMonth: '2026-12', effDate: '2026-12-01',
+  t: '2026-11-20 10:00:00', op: '客服', camps: [], extra: {}
+}];
+BSS.ensureFields(S());
+c = BSS.byId(S().customers, c.id);
+assert(pendingOf(c, 'ANEXT').effDate === '2026-12-01' && pendingOf(c, 'ANEXT').effMonth === '2026-12', '订购日早于生效日，保留 12-01');
+BSS.runBilling();
+c = BSS.byId(S().customers, c.id);
+x = subOf(c, 'ANEXT');
+tv = assertTerm(x, '真次月预约出账后');
+assert(tv.start === '2026-12-01' && tv.end === '2026-12-31', '11 月订的下周期在 12 月 1 日生效');
+assert(tv.active === true, '12 月账期下生效中');
 
 console.log('包日有效期：生效日为模拟日期，不晚于到期日');
 setup('2026-12', '2026-12-05');
