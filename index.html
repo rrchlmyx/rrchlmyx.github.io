@@ -154,7 +154,7 @@ function num(v,d){v=parseFloat(v);return isNaN(v)?(d||0):v}
 /* ========== 示例数据 ========== */
 function seed(){
  var m=today().slice(0,7),y=today().slice(0,4);
- S={version:1,seq:1000,noSeq:0,month:m,
+ S={version:1,seq:1000,noSeq:0,month:m,cycleMonth:m,
   products:[],
   plans:[],
   addons:[],
@@ -346,7 +346,7 @@ function ensureFields(o){o=o||S;if(!o)return;bbDefaults(o);waiveDefaults(o);addo
   var c=(o.campaigns||[]).filter(function(x){return x.name===name})[0];
   o.campUses.push({id:'CUB'+o.campUses.length,cid:t.cid,campId:c?c.id:'',campName:name,type:c?c.type:'',t:t.t,month:t.month,scene:scene,desc:(c&&c.type==='积分翻倍'?'积分翻倍':'优惠 '+money(t.amount))+'（由历史流水回填）',amount:r2(t.amount)})})}
  (o.plans||[]).forEach(function(p){if(!p.over)p.over={data:0,voice:0,sms:0,voiceIn:0};if(p.over.voiceIn==null||p.over.voiceIn==='')p.over.voiceIn=0});
- (o.customers||[]).forEach(function(c){if(!c.usage)c.usage={data:0,voice:0,sms:0,voiceIn:0};if(c.usage.voiceIn==null||c.usage.voiceIn==='')c.usage.voiceIn=0;if(!c.dayPacks)c.dayPacks={};if(!c.dayPackUsedMonth)c.dayPackUsedMonth={data:0,voice:0,sms:0};if(!Array.isArray(c.coupons))c.coupons=[]});if(!o.day||String(o.day).slice(0,7)!==o.month)o.day=(today().slice(0,7)===o.month)?today():(o.month+'-01');couponTypeDefaults(o);couponDemoDefaults(o)}
+ (o.customers||[]).forEach(function(c){if(!c.usage)c.usage={data:0,voice:0,sms:0,voiceIn:0};if(c.usage.voiceIn==null||c.usage.voiceIn==='')c.usage.voiceIn=0;if(!c.dayPacks)c.dayPacks={};if(!c.dayPackUsedMonth)c.dayPackUsedMonth={data:0,voice:0,sms:0};if(!Array.isArray(c.coupons))c.coupons=[]});if(!o.day||String(o.day).slice(0,7)!==o.month)o.day=(today().slice(0,7)===o.month)?today():(o.month+'-01');if(!o.cycleMonth||o.cycleMonth>o.month)o.cycleMonth=o.month;couponTypeDefaults(o);couponDemoDefaults(o)}
 // 发放积分，自动套用积分翻倍活动
 function grantPoints(cust,base,reason){
  var r=applyCamps('出账',cust,cust.planId,0);var pts=Math.floor(base*r.mult);
@@ -459,8 +459,9 @@ function scheduleAddon_raw(cid,aid,camps,extra){
  save();return p}
 function cancelPendingAddon(cid,pid){return withUndo('退订',cid,function(){var c=byId(S.customers,cid);if(!c)throw new Error('客户不存在');assertNotStopped(c);var p=(c.pendingAddons||[]).filter(function(x){return x.id===pid})[0];if(!p)throw new Error('没有该待生效的可选包');c.pendingAddons=c.pendingAddons.filter(function(x){return x.id!==pid});dropAddonUsePending(c.id,pid);var a=byId(S.addons,p.aid);addLog('退订',c.id,'退订待生效可选包 '+(a?a.name:p.aid)+'（下周期生效，原定 '+p.effDate+' 生效；未生效即退订，不产生费用）');save()})}
 function doCancelPendingAddon(cid,pid){wrap(function(){cancelPendingAddon(cid,pid);toast('已退订，未产生费用')},cid)}
-// 跨月（出账切换账期 / 打开页面时账期已到）时让预约的可选包生效并扣费
-function applyPendingAddons(via){var n=0;S.customers.forEach(function(c){if(!(c.pendingAddons||[]).length)return;if(c.status==='销户'){c.pendingAddons=[];return}var due=c.pendingAddons.filter(function(p){return p.effMonth<=S.month});if(!due.length)return;c.pendingAddons=c.pendingAddons.filter(function(p){return p.effMonth>S.month});
+// 跨月（出账切换账期 / 打开页面时账期已到）时让预约的可选包生效并扣费。
+// 日历对齐只改 S.month、不改 cycleMonth，避免打开页面时因跨月对齐而扣费。
+function applyPendingAddons(via){var n=0,cm=cycleMonth();S.customers.forEach(function(c){if(!(c.pendingAddons||[]).length)return;if(c.status==='销户'){c.pendingAddons=[];return}var due=c.pendingAddons.filter(function(p){return p.effMonth<=cm});if(!due.length)return;c.pendingAddons=c.pendingAddons.filter(function(p){return p.effMonth>cm});
  due.forEach(function(p){var a=byId(S.addons,p.aid);try{if(!a)throw new Error('可选包已被删除');withCampSel(p.camps||[],function(){orderAddon_raw(c.id,p.aid,p.extra||{},Object.assign({via:via},p))});n++}catch(e){addLog('可选包生效',c.id,'预约的可选包 '+(a?a.name:p.aid)+' 未能生效：'+e.message+'，预约作废（未扣费）')}})});if(n)save();return n}
 function pendingAddonsHtml(c,live){return (c.pendingAddons||[]).map(function(p){var a=byId(S.addons,p.aid);if(!a)return '';var ex=p.extra||{};
  return '<div style="border:1px dashed var(--line);border-radius:8px;padding:10px 12px;margin-bottom:10px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><b>'+esc(a.name)+'</b><span class="badge b-pri">'+esc(cycleText(a))+'</span><span class="badge b-warn">待生效</span><span>'+money(a.price)+'</span><span class="muted" style="font-size:12px">订购：'+esc(p.t)+(p.op?' · '+esc(p.op):'')+'</span><span style="flex:1"></span>'+(live&&!isStopped(c)?'<button class="btn s d" onclick="doCancelPendingAddon(\''+c.id+'\',\''+p.id+'\')">退订</button>':'')+'</div><div class="muted" style="font-size:12px;margin-bottom:6px">生效时间：'+esc(p.effDate)+' · 生效方式：下周期生效 · 有效期：'+esc(addonValidText(a))+'（从生效当月起算）</div><div class="kv"><div>类别</div><div>'+esc(addonCat(a))+'</div>'+(ex.iptvAcct?'<div>IPTV 账号</div><div class="mono">'+esc(ex.iptvAcct)+'</div><div>IPTV 密码</div><div class="mono">'+esc(ex.iptvPwd||'-')+'</div>':'')+(ex.fxNo?'<div>固话号码</div><div class="mono">'+esc(ex.fxNo)+'</div>':'')+(ex.addr?'<div>安装地址</div><div>'+esc(ex.addr)+'</div>':'')+((p.camps||[]).length?'<div>参加活动</div><div>'+esc(p.camps.map(function(id){var x=byId(S.campaigns,id);return x?x.name:id}).join('、'))+'（生效时计算）</div>':'')+'<div>费用</div><div>本月不扣费，'+esc(p.effDate)+' 生效时扣费</div></div></div>'}).join('')}
@@ -520,6 +521,23 @@ function addonPriceText(a){return money(a&&a.price)+(a&&a.cycle==='包日'?'/天
 function isDayPack(a){return !!(a&&a.cycle==='包日')}
 function addDaysD(d,n){var p=String(d||'').split('-');var x=new Date(+p[0],(+p[1]||1)-1,(+p[2]||1)+(n||0));return x.getFullYear()+'-'+pad(x.getMonth()+1)+'-'+pad(x.getDate())}
 function simDay(){return S&&S.day?S.day:(S&&today().slice(0,7)===S.month?today():((S&&S.month||today().slice(0,7))+'-01'))}
+function cycleMonth(){return (S&&S.cycleMonth)||(S&&S.month)||''}
+// 打开系统时：账期/模拟日若落后于墙上日历则向前对齐，不回拉；不做出账、不扣月租、不扣包日。
+function syncCalendarPeriod(){
+ if(!S)return false;
+ var wall=today(),wm=wall.slice(0,7),fromM=S.month||'',fromD=S.day||'',changed=false;
+ if(!S.cycleMonth)S.cycleMonth=fromM||wm;
+ if(fromM&&fromM<wm){S.month=wm;changed=true}
+ if(S.month>wm){
+  if(!S.day||String(S.day).slice(0,7)!==S.month){S.day=S.month+'-01';changed=true}
+ }else{
+  var target=wall;
+  if(S.day&&String(S.day).slice(0,7)===S.month&&S.day>target)target=S.day;
+  if(S.day!==target){S.day=target;changed=true}
+ }
+ if(changed)addLog('账期','','按日历更新账期 '+(fromM||'-')+' → '+S.month+'，模拟日期 '+(fromD||'-')+' → '+S.day+'（未做出账、未扣月租、未扣包日日费）');
+ return changed;
+}
 function dayPackGrant(a){var g={data:0,voice:0,sms:0};(a&&a.items||[]).forEach(function(it){var p=byId(S.products,it.pid);if(!p||!TYPEKEY[p.type])return;g[TYPEKEY[p.type]]=r2(g[TYPEKEY[p.type]]+itemAmt(it,p))});return g}
 function grantText(g){return ['流量 '+r2(num(g&&g.data))+'GB','通话 '+Math.round(num(g&&g.voice))+'分钟','短信/彩信 '+Math.round(num(g&&g.sms))+'条'].join('，')}
 function ensureDayPackCust(c){if(!c)return;if(!c.dayPacks)c.dayPacks={};if(!c.dayPackUsedMonth)c.dayPackUsedMonth={data:0,voice:0,sms:0}}
@@ -767,7 +785,7 @@ function runBilling(){
  S.customers.forEach(function(c){c.usage=emptyUsage();c.addons=(c.addons||[]).filter(function(x){var a=byId(S.addons,x.aid);return a&&(a.cycle==='包月'||a.cycle==='包日'||!!x.endMonth)});c.gifts=(c.gifts||[]).filter(function(g){return g.month>m});c.dayPackUsedMonth={data:0,voice:0,sms:0};c.dayPacks={}});
  var lr=runLevelEval(m,'出账自动评估');
  applyBaoDiLevels('月末出账赠送会员级别');
- S.month=nextMonth(m);S.day=S.month+'-01';addLog('账期','','账期切换至 '+S.month+'，模拟日期 '+S.day); applyPendingPlans('月末出账',S.month+'-01');applyPendingAddons('月末出账');chargeDayPacksNewMonth();var ir=processInstalls('月末出账');
+ S.month=nextMonth(m);S.day=S.month+'-01';S.cycleMonth=S.month;addLog('账期','','账期切换至 '+S.month+'，模拟日期 '+S.day); applyPendingPlans('月末出账',S.month+'-01');applyPendingAddons('月末出账');chargeDayPacksNewMonth();var ir=processInstalls('月末出账');
  var nStop=checkCredit('账期切换信用额度检查');if(nStop)stopped+=nStop;
  save();return {cnt:cnt,total:r2(total),stopped:stopped,month:m,level:lr};
 }
@@ -1133,9 +1151,9 @@ PAGES.data=function(){var size=0;try{size=(sGet(KEY)||'').length}catch(e){}
  return '<div class="card"><h3>数据管理</h3>'+(storeOk()?'':'<div class="note" style="margin-bottom:8px;color:var(--bad)">当前环境无法保存数据，关闭后数据会清空。建议用 Safari 等浏览器直接打开本文件。</div>')+'<p class="muted">所有数据仅保存在当前浏览器的本地存储（localStorage，键名 '+KEY+'），约 '+(size/1024).toFixed(1)+' KB，刷新不丢失。换浏览器/设备或清除网站数据会丢失，建议定期导出备份；在另一台设备上可通过“导入 JSON”恢复。</p><div class="toolbar"><button class="btn p" onclick="exportData()">导出 JSON 备份</button><button class="btn" onclick="$(\'importFile\').click()">导入 JSON</button><button class="btn d" onclick="purgeClosed()">清除已销户客户</button><button class="btn d" onclick="clearAllCustomers()">删除所有客户</button><button class="btn d" onclick="clearAllPlans()">删除所有套餐</button><button class="btn d" onclick="clearAllProducts()">删除所有商品</button><button class="btn d" onclick="clearAllLogs()">清空受理记录</button><button class="btn d" onclick="resetData()">重置为示例数据</button></div></div>'+
  '<div class="card"><h3>说明</h3><div class="note">本系统为学习/演示用途的模拟 BSS，不连接任何真实运营商系统，不涉及真实号码、证件或支付，不收集密码或银行卡。示例号码统一为 138-0000-xxxx 虚构号段，证件号已脱敏并标注示例。<br>当前统计：客户 '+S.customers.length+' · 商品 '+S.products.length+' · 套餐 '+S.plans.length+' · 可选包 '+S.addons.length+' · 活动 '+S.campaigns.length+' · 兑换品 '+S.mall.length+' · 客服 '+S.agents.length+' · 账单 '+S.bills.length+' · 受理记录 '+S.logs.length+'</div></div>'};
 function exportData(){var blob=new Blob([JSON.stringify(S,null,2)],{type:'application/json'});var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='bss_sim_backup_'+today()+'.json';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},500);toast('已导出备份文件')}
-function importText(t){var o=JSON.parse(t);if(!o||!Array.isArray(o.customers)||!Array.isArray(o.plans)||!Array.isArray(o.products))throw new Error('文件格式不正确');ensureFields(o);S=o;save();page='dash';render()}
+function importText(t){var o=JSON.parse(t);if(!o||!Array.isArray(o.customers)||!Array.isArray(o.plans)||!Array.isArray(o.products))throw new Error('文件格式不正确');ensureFields(o);S=o;syncCalendarPeriod();save();page='dash';render()}
 $('importFile').addEventListener('change',function(e){var f=e.target.files[0];if(!f)return;var rd=new FileReader();rd.onload=function(){try{importText(rd.result);toast('导入成功')}catch(x){toast('导入失败：'+x.message)}};rd.readAsText(f);e.target.value=''});
-function resetData(force){if(!force&&!cf('确认清空当前数据并恢复示例数据？建议先导出备份。',function(){resetData(true)}))return;seed();ensureFields(S);save();page='dash';render();toast('已重置为示例数据')}
+function resetData(force){if(!force&&!cf('确认清空当前数据并恢复示例数据？建议先导出备份。',function(){resetData(true)}))return;seed();ensureFields(S);syncCalendarPeriod();save();page='dash';render();toast('已重置为示例数据')}
 $('mask').addEventListener('click',function(e){if(e.target.id==='mask')closeModal()});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')closeModal()});
 
@@ -1549,7 +1567,7 @@ function delOperator(id){var o=byId(S.operators,id);if(!o)return false;if(o.stat
  if(!cf('确认删除操作员「'+o.name+'」？历史受理记录中的姓名会保留。',function(){delOperator(id)}))return false;S.operators=S.operators.filter(function(x){return x.id!==id});addLog('配置','','删除操作员 '+o.no+' '+o.name);save();render();return true}
 
 /* ========== 启动 ========== */
-if(!load()){seed();ensureFields(S);save()}else{ensureFields(S);save();checkCredit('信用额度到期检查');applyPendingPlans('到期自动生效',today());applyPendingAddons('跨月自动生效')}
+if(!load()){seed();ensureFields(S);syncCalendarPeriod();save()}else{ensureFields(S);checkCredit('信用额度到期检查');applyPendingPlans('到期自动生效',today());applyPendingAddons('跨月自动生效');syncCalendarPeriod();save()}
 var _ir0=processInstalls('打开系统自动执行');
 render();if(_ir0.n)toast('已自动返还到期活动款 '+_ir0.n+' 期，共 '+money(_ir0.sum));
 </script>
