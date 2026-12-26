@@ -538,6 +538,14 @@ function syncCalendarPeriod(){
  if(changed)addLog('账期','','按日历更新账期 '+(fromM||'-')+' → '+S.month+'，模拟日期 '+(fromD||'-')+' → '+S.day+'（未做出账、未扣月租、未扣包日日费）');
  return changed;
 }
+// 日历对齐若把账期向前跨月，可选包（保底消费信用额度 / 话费减免无限额度等）可能因此到期。
+// 打开/导入时在对齐之后再做一次信用额度检查，欠费超出剩余有效额度的在网客户当次即欠费停机；不做出账、不扣费、不改 cycleMonth、不提前生效预约包。手动停机仍不改。
+function syncCalendarThenCredit(){
+ var fromM=S&&S.month||'';
+ var changed=syncCalendarPeriod();
+ if(fromM&&S.month>fromM)checkCredit('日历对齐后信用额度检查');
+ return changed;
+}
 function dayPackGrant(a){var g={data:0,voice:0,sms:0};(a&&a.items||[]).forEach(function(it){var p=byId(S.products,it.pid);if(!p||!TYPEKEY[p.type])return;g[TYPEKEY[p.type]]=r2(g[TYPEKEY[p.type]]+itemAmt(it,p))});return g}
 function grantText(g){return ['流量 '+r2(num(g&&g.data))+'GB','通话 '+Math.round(num(g&&g.voice))+'分钟','短信/彩信 '+Math.round(num(g&&g.sms))+'条'].join('，')}
 function ensureDayPackCust(c){if(!c)return;if(!c.dayPacks)c.dayPacks={};if(!c.dayPackUsedMonth)c.dayPackUsedMonth={data:0,voice:0,sms:0}}
@@ -1151,9 +1159,9 @@ PAGES.data=function(){var size=0;try{size=(sGet(KEY)||'').length}catch(e){}
  return '<div class="card"><h3>数据管理</h3>'+(storeOk()?'':'<div class="note" style="margin-bottom:8px;color:var(--bad)">当前环境无法保存数据，关闭后数据会清空。建议用 Safari 等浏览器直接打开本文件。</div>')+'<p class="muted">所有数据仅保存在当前浏览器的本地存储（localStorage，键名 '+KEY+'），约 '+(size/1024).toFixed(1)+' KB，刷新不丢失。换浏览器/设备或清除网站数据会丢失，建议定期导出备份；在另一台设备上可通过“导入 JSON”恢复。</p><div class="toolbar"><button class="btn p" onclick="exportData()">导出 JSON 备份</button><button class="btn" onclick="$(\'importFile\').click()">导入 JSON</button><button class="btn d" onclick="purgeClosed()">清除已销户客户</button><button class="btn d" onclick="clearAllCustomers()">删除所有客户</button><button class="btn d" onclick="clearAllPlans()">删除所有套餐</button><button class="btn d" onclick="clearAllProducts()">删除所有商品</button><button class="btn d" onclick="clearAllLogs()">清空受理记录</button><button class="btn d" onclick="resetData()">重置为示例数据</button></div></div>'+
  '<div class="card"><h3>说明</h3><div class="note">本系统为学习/演示用途的模拟 BSS，不连接任何真实运营商系统，不涉及真实号码、证件或支付，不收集密码或银行卡。示例号码统一为 138-0000-xxxx 虚构号段，证件号已脱敏并标注示例。<br>当前统计：客户 '+S.customers.length+' · 商品 '+S.products.length+' · 套餐 '+S.plans.length+' · 可选包 '+S.addons.length+' · 活动 '+S.campaigns.length+' · 兑换品 '+S.mall.length+' · 客服 '+S.agents.length+' · 账单 '+S.bills.length+' · 受理记录 '+S.logs.length+'</div></div>'};
 function exportData(){var blob=new Blob([JSON.stringify(S,null,2)],{type:'application/json'});var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='bss_sim_backup_'+today()+'.json';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},500);toast('已导出备份文件')}
-function importText(t){var o=JSON.parse(t);if(!o||!Array.isArray(o.customers)||!Array.isArray(o.plans)||!Array.isArray(o.products))throw new Error('文件格式不正确');ensureFields(o);S=o;syncCalendarPeriod();save();page='dash';render()}
+function importText(t){var o=JSON.parse(t);if(!o||!Array.isArray(o.customers)||!Array.isArray(o.plans)||!Array.isArray(o.products))throw new Error('文件格式不正确');ensureFields(o);S=o;syncCalendarThenCredit();save();page='dash';render()}
 $('importFile').addEventListener('change',function(e){var f=e.target.files[0];if(!f)return;var rd=new FileReader();rd.onload=function(){try{importText(rd.result);toast('导入成功')}catch(x){toast('导入失败：'+x.message)}};rd.readAsText(f);e.target.value=''});
-function resetData(force){if(!force&&!cf('确认清空当前数据并恢复示例数据？建议先导出备份。',function(){resetData(true)}))return;seed();ensureFields(S);syncCalendarPeriod();save();page='dash';render();toast('已重置为示例数据')}
+function resetData(force){if(!force&&!cf('确认清空当前数据并恢复示例数据？建议先导出备份。',function(){resetData(true)}))return;seed();ensureFields(S);syncCalendarThenCredit();save();page='dash';render();toast('已重置为示例数据')}
 $('mask').addEventListener('click',function(e){if(e.target.id==='mask')closeModal()});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')closeModal()});
 
@@ -1567,7 +1575,7 @@ function delOperator(id){var o=byId(S.operators,id);if(!o)return false;if(o.stat
  if(!cf('确认删除操作员「'+o.name+'」？历史受理记录中的姓名会保留。',function(){delOperator(id)}))return false;S.operators=S.operators.filter(function(x){return x.id!==id});addLog('配置','','删除操作员 '+o.no+' '+o.name);save();render();return true}
 
 /* ========== 启动 ========== */
-if(!load()){seed();ensureFields(S);syncCalendarPeriod();save()}else{ensureFields(S);checkCredit('信用额度到期检查');applyPendingPlans('到期自动生效',today());applyPendingAddons('跨月自动生效');syncCalendarPeriod();save()}
+if(!load()){seed();ensureFields(S);syncCalendarThenCredit();save()}else{ensureFields(S);checkCredit('信用额度到期检查');applyPendingPlans('到期自动生效',today());applyPendingAddons('跨月自动生效');syncCalendarThenCredit();save()}
 var _ir0=processInstalls('打开系统自动执行');
 render();if(_ir0.n)toast('已自动返还到期活动款 '+_ir0.n+' 期，共 '+money(_ir0.sum));
 </script>

@@ -54,7 +54,7 @@ global.alert = function () {};
 var html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 var m = html.match(/<script>([\s\S]*)<\/script>/);
 if (!m) throw new Error('no script in index.html');
-var BSS = new Function('window', 'document', 'localStorage', m[1] + '\nreturn {getS:function(){return S},seed:seed,ensureFields:ensureFields,syncCalendarPeriod:syncCalendarPeriod,cycleMonth:cycleMonth,openAccount:openAccount,orderAddon:orderAddon,runBilling:runBilling,advanceSimDay:advanceSimDay,applyPendingAddons:applyPendingAddons,byId:byId,simDay:simDay,orderDay:orderDay,today:today,nextCycleDate:nextCycleDate,addDaysD:addDaysD};')(window, document, localStorage);
+var BSS = new Function('window', 'document', 'localStorage', m[1] + '\nreturn {getS:function(){return S},seed:seed,ensureFields:ensureFields,syncCalendarPeriod:syncCalendarPeriod,syncCalendarThenCredit:syncCalendarThenCredit,cycleMonth:cycleMonth,openAccount:openAccount,orderAddon:orderAddon,runBilling:runBilling,advanceSimDay:advanceSimDay,applyPendingAddons:applyPendingAddons,byId:byId,simDay:simDay,orderDay:orderDay,today:today,nextCycleDate:nextCycleDate,addDaysD:addDaysD};')(window, document, localStorage);
 
 var failed = 0;
 function assert(cond, msg) {
@@ -73,7 +73,7 @@ function monthEndBills() {
 function bootLike() {
   BSS.ensureFields(S());
   BSS.applyPendingAddons('跨月自动生效');
-  BSS.syncCalendarPeriod();
+  BSS.syncCalendarThenCredit();
 }
 
 function setup(month, day) {

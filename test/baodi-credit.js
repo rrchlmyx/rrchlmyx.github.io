@@ -54,7 +54,7 @@ global.alert = function () {};
 var html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 var m = html.match(/<script>([\s\S]*)<\/script>/);
 if (!m) throw new Error('no script in index.html');
-var BSS = new Function('window', 'document', 'localStorage', m[1] + '\nreturn {getS:function(){return S},seed:seed,ensureFields:ensureFields,openAccount:openAccount,orderAddon:orderAddon,cancelAddon:cancelAddon,runBilling:runBilling,byId:byId,addonCat:addonCat,setCredit:setCredit,setStatus:setStatus,checkCredit:checkCredit,overCredit:overCredit,hasInfCredit:hasInfCredit,creditText:creditText,availText:availText,creditListHtml:creditListHtml,creditOf:creditOf,ownCreditOf:ownCreditOf,addonCreditAmt:addonCreditAmt,genAddonLabel:genAddonLabel,addonSpec:addonSpec,addonWaives:addonWaives,activeAddons:activeAddons,isInfAddon:isInfAddon,baoDiGivesInf:baoDiGivesInf,baoDiCreditAmt:baoDiCreditAmt,baoDiCreditShort:baoDiCreditShort,addonGivesInf:addonGivesInf,dlgAddon:dlgAddon,num:num,r2:r2};')(window, document, localStorage);
+var BSS = new Function('window', 'document', 'localStorage', m[1] + '\nreturn {getS:function(){return S},seed:seed,ensureFields:ensureFields,openAccount:openAccount,orderAddon:orderAddon,cancelAddon:cancelAddon,runBilling:runBilling,byId:byId,addonCat:addonCat,setCredit:setCredit,setStatus:setStatus,checkCredit:checkCredit,overCredit:overCredit,hasInfCredit:hasInfCredit,creditText:creditText,availText:availText,creditListHtml:creditListHtml,creditOf:creditOf,ownCreditOf:ownCreditOf,addonCreditAmt:addonCreditAmt,genAddonLabel:genAddonLabel,addonSpec:addonSpec,addonWaives:addonWaives,activeAddons:activeAddons,isInfAddon:isInfAddon,baoDiGivesInf:baoDiGivesInf,baoDiCreditAmt:baoDiCreditAmt,baoDiCreditShort:baoDiCreditShort,addonGivesInf:addonGivesInf,dlgAddon:dlgAddon,num:num,r2:r2,applyPendingAddons:applyPendingAddons,applyPendingPlans:applyPendingPlans,syncCalendarPeriod:syncCalendarPeriod,syncCalendarThenCredit:syncCalendarThenCredit,importText:importText,today:today,adActive:adActive};')(window, document, localStorage);
 
 var failed = 0;
 function assert(cond, msg) {
@@ -356,6 +356,145 @@ BSS.cancelAddon(c11.id, 'AINFX2');
 c11 = cust(c11.id);
 assert(!BSS.hasInfCredit(c11), '退订后无限额度结束');
 assert(c11.status === '欠费停机', '退订后欠费超出原信用额度，欠费停机');
+
+function pinNovAddon(c, aid) {
+  var x = (c.addons || []).filter(function (y) { return y.aid === aid; })[0];
+  x.t = '2026-11-05 10:00:00';
+  x.start = '2026-11-05';
+  x.end = '2026-11-30';
+  x.endMonth = '2026-11';
+  x.month = '2026-11';
+  x.paid = '2026-11';
+  x.effMode = '立即生效';
+  return x;
+}
+function freezeNovLedger() {
+  var st = S();
+  st.month = '2026-11';
+  st.day = '2026-11-20';
+  st.cycleMonth = '2026-11';
+}
+function bootSaved() {
+  BSS.ensureFields(S());
+  BSS.checkCredit('信用额度到期检查');
+  BSS.applyPendingPlans('到期自动生效', BSS.today());
+  BSS.applyPendingAddons('跨月自动生效');
+  BSS.syncCalendarThenCredit();
+}
+
+console.log('日历对齐跨月：保底无限额度包到期，第一次打开即欠费停机');
+setup();
+pushAddon({ id: 'ABDCAL1', name: '一个月保底无限', cat: '保底消费', creditInf: true, minSpend: 50, validMonths: 1 });
+pushAddon({
+  id: 'ANXCAL', name: '下周期通用包', cat: '通用', price: 20, cycle: '包月',
+  status: '在售', items: [{ pid: 'P1', qty: 1 }], validMonths: '', applicablePlans: ['PL1']
+});
+var oCal = BSS.openAccount({ name: '跨月甲', phone: '138-0000-8720', planId: 'PL1', prepay: 200, credit: 0, levelId: 'LV1' });
+var cCal = oCal.cust;
+BSS.orderAddon(cCal.id, 'ABDCAL1', [], null, 'now');
+cCal = cust(cCal.id);
+pinNovAddon(cCal, 'ABDCAL1');
+cCal.pendingAddons = [{
+  id: 'PA-CAL-CR', aid: 'ANXCAL', effMonth: '2026-12', effDate: '2026-12-01',
+  t: '2026-11-20 10:00:00', camps: [], extra: {}
+}];
+freezeNovLedger();
+cCal.balance = -500;
+cCal.status = '在网';
+assert(BSS.hasInfCredit(cCal), '冻结在 11 月时无限额度仍生效');
+assert(!BSS.overCredit(cCal), '11 月账期下 -500 不算超出');
+assert(cCal.status === '在网', '对齐前保持在网');
+var balCal = cCal.balance;
+var billsCal = (S().bills || []).length;
+var txCal = (S().txns || []).length;
+bootSaved();
+cCal = cust(cCal.id);
+assert(S().month.slice(0, 7) === BSS.today().slice(0, 7), '第一次打开账期对齐到墙上月，现 ' + S().month);
+assert(S().cycleMonth === '2026-11', 'cycleMonth 仍停在 11 月，未做出账');
+assert(!BSS.hasInfCredit(cCal), '包到期后 hasInfCredit 为假');
+assert(BSS.overCredit(cCal), '包到期后 overCredit 为真');
+assert(cCal.status === '欠费停机', '第一次打开即欠费停机，不要等到第二次，现 ' + cCal.status);
+assert(cCal.balance === balCal, '未扣月租/未扣包日，余额仍 ' + cCal.balance);
+assert((S().bills || []).length === billsCal, '未新增账单');
+assert((S().txns || []).length === txCal, '未新增资金流水');
+assert((cCal.pendingAddons || []).some(function (p) { return p.aid === 'ANXCAL'; }), '下周期预约包未因日历对齐提前生效');
+assert(!(cCal.addons || []).some(function (x) { return x.aid === 'ANXCAL'; }), '预约包未写成在订');
+assert(logs(cCal.id, '停机').some(function (l) { return /日历对齐后信用额度检查/.test(l.desc); }), '停机记录来自日历对齐后检查');
+bootSaved();
+cCal = cust(cCal.id);
+assert(cCal.status === '欠费停机', '第二次打开仍是欠费停机');
+
+console.log('日历对齐跨月：有限信用额度保底包到期，第一次打开即欠费停机');
+setup();
+pushAddon({ id: 'ABDCAL2', name: '一个月保底信用200', cat: '保底消费', creditAmt: 200, minSpend: 50, validMonths: 1 });
+var oCal2 = BSS.openAccount({ name: '跨月乙', phone: '138-0000-8721', planId: 'PL1', prepay: 200, credit: 10, levelId: 'LV1' });
+var cCal2 = oCal2.cust;
+BSS.orderAddon(cCal2.id, 'ABDCAL2', [], null, 'now');
+cCal2 = cust(cCal2.id);
+pinNovAddon(cCal2, 'ABDCAL2');
+freezeNovLedger();
+cCal2.balance = -150;
+cCal2.status = '在网';
+assert(BSS.creditOf(cCal2) === 200 && !BSS.overCredit(cCal2), '11 月账期下包额度 200 覆盖欠费 150');
+bootSaved();
+cCal2 = cust(cCal2.id);
+assert(BSS.creditOf(cCal2) === 10, '到期后恢复客户原额度 10');
+assert(cCal2.status === '欠费停机', '有限额度包到期后第一次打开即欠费停机');
+
+console.log('日历对齐跨月：话费减免无限额度包到期，同一原因第一次打开即欠费停机');
+setup();
+pushAddon({ id: 'AINFCAL', name: '一个月无限额度', cat: '话费减免无限额度', validMonths: 1 });
+var oCal3 = BSS.openAccount({ name: '跨月丙', phone: '138-0000-8722', planId: 'PL1', prepay: 200, credit: 10, levelId: 'LV1' });
+var cCal3 = oCal3.cust;
+BSS.orderAddon(cCal3.id, 'AINFCAL', [], null, 'now');
+cCal3 = cust(cCal3.id);
+pinNovAddon(cCal3, 'AINFCAL');
+freezeNovLedger();
+cCal3.balance = -5000;
+cCal3.status = '在网';
+assert(BSS.hasInfCredit(cCal3) && !BSS.overCredit(cCal3), '11 月账期下话费减免无限额度仍生效');
+bootSaved();
+cCal3 = cust(cCal3.id);
+assert(!BSS.hasInfCredit(cCal3), '到期后 hasInfCredit 为假');
+assert(cCal3.status === '欠费停机', '话费减免无限额度包到期，第一次打开即欠费停机');
+
+console.log('日历对齐跨月：营业员手动停机不被改成欠费停机；导入落后账期同样当次停机');
+setup();
+pushAddon({ id: 'ABDCAL3', name: '一个月保底无限手停', cat: '保底消费', creditInf: true, minSpend: 50, validMonths: 1 });
+var oCal4 = BSS.openAccount({ name: '跨月丁', phone: '138-0000-8723', planId: 'PL1', prepay: 200, credit: 0, levelId: 'LV1' });
+var cCal4 = oCal4.cust;
+BSS.orderAddon(cCal4.id, 'ABDCAL3', [], null, 'now');
+cCal4 = cust(cCal4.id);
+pinNovAddon(cCal4, 'ABDCAL3');
+freezeNovLedger();
+cCal4.balance = -500;
+BSS.setStatus(cCal4.id, '停机');
+cCal4 = cust(cCal4.id);
+assert(cCal4.status === '停机', '对齐前为手动停机');
+bootSaved();
+cCal4 = cust(cCal4.id);
+assert(cCal4.status === '停机', '日历对齐后仍是手动停机，不是欠费停机');
+assert(cCal4.status !== '欠费停机', '手动停机不被改成欠费停机');
+
+setup();
+pushAddon({ id: 'ABDCAL4', name: '一个月保底无限导入', cat: '保底消费', creditInf: true, minSpend: 50, validMonths: 1 });
+var oImp = BSS.openAccount({ name: '导入戊', phone: '138-0000-8724', planId: 'PL1', prepay: 200, credit: 0, levelId: 'LV1' });
+var cImp = oImp.cust;
+BSS.orderAddon(cImp.id, 'ABDCAL4', [], null, 'now');
+cImp = cust(cImp.id);
+pinNovAddon(cImp, 'ABDCAL4');
+freezeNovLedger();
+cImp.balance = -500;
+cImp.status = '在网';
+var dumped = JSON.stringify(S());
+store = {};
+els = {};
+BSS.importText(dumped);
+cImp = cust(cImp.id);
+assert(S().month.slice(0, 7) === BSS.today().slice(0, 7), '导入后账期对齐墙上月');
+assert(S().cycleMonth === '2026-11', '导入日历对齐不推进 cycleMonth');
+assert(!BSS.hasInfCredit(cImp) && BSS.overCredit(cImp), '导入对齐后包已到期且欠费超出');
+assert(cImp.status === '欠费停机', '导入落后账期时当次即欠费停机，现 ' + cImp.status);
 
 if (failed) {
   console.log('\nFAILED ' + failed);
