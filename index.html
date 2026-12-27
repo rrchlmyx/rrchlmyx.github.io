@@ -448,8 +448,18 @@ function quota(c){var extra=extraQuota(c),host=sharePoolHost(c),q={data:extra.da
  if(host){['data','voice','sms'].forEach(function(k){q[k]=r2(extra[k]+num(c.poolUsed&&c.poolUsed[k])+sharePoolLeft(host,k))})}
  else{var pq=planCommQuota(byId(S.plans,c.planId));q.data=r2(q.data+pq.data);q.voice=r2(q.voice+pq.voice);q.sms=r2(q.sms+pq.sms)}
  return q}
-// 用量分摊：按 套餐 → 可选包 → 赠品 顺序依次扣减，超出部分为超额
-function usageBreakdown(c,key){var absorbed=dayAbsorbed(c,key);var left=r2(Math.max(0,num(c.usage&&c.usage[key])-absorbed));var rows=quotaItems(c).filter(function(x){return x.key===key}).map(function(x){var u=r2(Math.min(left,x.amt));left=r2(left-u);return {name:x.name,src:x.src,srcName:x.srcName,amt:x.amt,used:u}});eachActiveDayPack(c,function(a,x){var st=(c.dayPacks||{})[a.id];if(!st||st.date!==(S.day||'')||!(num(st.grant&&st.grant[key])>0))return;rows.push({name:a.name,src:'包日',srcName:a.name,amt:r2(num(st.grant[key])),used:r2(num(st.used&&st.used[key])),day:true})});return {rows:rows,over:r2(Math.max(0,left))}}
+// 用量分摊：按 套餐/共享套餐 → 可选包 → 赠品 顺序依次扣减，超出部分为超额。
+// 共享时本卡能用的共享套餐额度 = 本卡已占用的共享池 + 池剩余，不含其他成员已占用的部分。
+function usageBreakdown(c,key){
+ var absorbed=dayAbsorbed(c,key);var left=r2(Math.max(0,num(c.usage&&c.usage[key])-absorbed));
+ var host=sharePoolHost(c);var shareLeft=host?r2(num(c.poolUsed&&c.poolUsed[key])+sharePoolLeft(host,key)):null;
+ var rows=quotaItems(c).filter(function(x){return x.key===key}).map(function(x){
+  var cap=x.amt;
+  if(host&&x.src==='共享套餐'&&shareLeft!=null){cap=r2(Math.min(x.amt,shareLeft));shareLeft=r2(Math.max(0,shareLeft-cap))}
+  var u=r2(Math.min(left,cap));left=r2(left-u);
+  return {name:x.name,src:x.src,srcName:x.srcName,amt:cap,used:u}});
+ eachActiveDayPack(c,function(a,x){var st=(c.dayPacks||{})[a.id];if(!st||st.date!==(S.day||'')||!(num(st.grant&&st.grant[key])>0))return;rows.push({name:a.name,src:'包日',srcName:a.name,amt:r2(num(st.grant[key])),used:r2(num(st.used&&st.used[key])),day:true})});
+ return {rows:rows,over:r2(Math.max(0,left))}}
 function validityText(p){var v=p&&p.validity;if(v===''||v==null||isNaN(parseFloat(v))||parseFloat(v)<=0)return '不限';return parseFloat(v)+' 个月'}
 // 宽带 / 固定电话可选包（不影响主套餐）
 var ADDON_CATS=['通用','宽带','固定电话','IPTV','话费减免','话费减免无限额度','专项减免','赠送积分','保底消费'];

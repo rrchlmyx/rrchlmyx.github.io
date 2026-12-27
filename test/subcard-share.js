@@ -54,7 +54,7 @@ global.alert = function () {};
 var html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 var m = html.match(/<script>([\s\S]*)<\/script>/);
 if (!m) throw new Error('no script in index.html');
-var BSS = new Function('window', 'document', 'localStorage', m[1] + '\nreturn {getS:function(){return S},seed:seed,ensureFields:ensureFields,openAccount:openAccount,changePlan:changePlan,schedulePlan:schedulePlan,cancelPendingPlan:cancelPendingPlan,applyPendingPlans:applyPendingPlans,simUsage:simUsage,quota:quota,quotaItems:quotaItems,byId:byId,undoOrder:undoOrder,importText:importText,isSubPlan:isSubPlan,isSubPlanName:isSubPlanName,shareHost:shareHost,shareSubs:shareSubs,sharePoolHost:sharePoolHost,sharePoolLeft:sharePoolLeft,sharePoolUsed:sharePoolUsed,eligibleMains:eligibleMains,requireMain:requireMain,planCommQuota:planCommQuota,extraQuota:extraQuota,runBilling:runBilling,nextCycleDate:nextCycleDate,setStatus:setStatus,num:num,r2:r2};')(window, document, localStorage);
+var BSS = new Function('window', 'document', 'localStorage', m[1] + '\nreturn {getS:function(){return S},seed:seed,ensureFields:ensureFields,openAccount:openAccount,changePlan:changePlan,schedulePlan:schedulePlan,cancelPendingPlan:cancelPendingPlan,applyPendingPlans:applyPendingPlans,simUsage:simUsage,quota:quota,quotaItems:quotaItems,usageBreakdown:usageBreakdown,effectiveQuota:effectiveQuota,byId:byId,undoOrder:undoOrder,importText:importText,isSubPlan:isSubPlan,isSubPlanName:isSubPlanName,shareHost:shareHost,shareSubs:shareSubs,sharePoolHost:sharePoolHost,sharePoolLeft:sharePoolLeft,sharePoolUsed:sharePoolUsed,eligibleMains:eligibleMains,requireMain:requireMain,planCommQuota:planCommQuota,extraQuota:extraQuota,runBilling:runBilling,nextCycleDate:nextCycleDate,setStatus:setStatus,num:num,r2:r2};')(window, document, localStorage);
 
 var failed = 0;
 function assert(cond, msg) {
@@ -119,6 +119,15 @@ function openSub(name, phone, mainCid) {
 }
 function lastLog(cid, type) {
   return (S().logs || []).filter(function (l) { return l.cid === cid && (!type || l.type === type); })[0];
+}
+function shareRow(bd) {
+  return (bd.rows || []).filter(function (x) { return x.src === '共享套餐'; })[0];
+}
+function billedDataOver(cid) {
+  var b = (S().bills || []).filter(function (x) { return x.cid === cid; })[0];
+  if (!b) return null;
+  var it = (b.items || []).filter(function (x) { return String(x.name || '').indexOf('超额流量') === 0; })[0];
+  return it ? String(it.name) : '';
 }
 
 console.log('名称含「副卡」识别为副卡套餐，含以后新增的套餐');
@@ -219,9 +228,39 @@ BSS.simUsage(sub.id, { data: 10, voice: 0, sms: 0, voiceIn: 0 });
 BSS.simUsage(main.id, { data: 2, voice: 0, sms: 0, voiceIn: 0 });
 assert(BSS.sharePoolLeft(main, 'data') === 0, '池已用尽');
 assert(main.usage.data === 2, '主卡超额用量记在本卡');
+assert(BSS.quota(main).data === 0, '主卡额度 0（池已被副卡用尽）');
+assert(BSS.effectiveQuota(main).data === 0, '主卡 effectiveQuota 流量 0');
+var bdMain = BSS.usageBreakdown(main, 'data');
+var srMain = shareRow(bdMain);
+assert(srMain && srMain.amt === 0 && srMain.used === 0, '主卡分摊：共享套餐可用 0（不含副卡已占用的 10GB）');
+assert(bdMain.over === 2, '主卡分摊超额 2GB，与计费一致');
+assert(bdMain.over === BSS.r2(Math.max(0, main.usage.data - BSS.effectiveQuota(main).data)), '主卡分摊超额等于 usage-quota');
 var bill = BSS.runBilling();
 assert(bill.cnt >= 2, '出账覆盖主副卡');
+assert(/超额流量 2/.test(billedDataOver(main.id)), '出账对主卡记 2GB 超额流量');
 assert(main.levelId === lvMain && sub.levelId === lvSub, '共享不改变会员级别');
+
+console.log('用量分摊：主卡先用再副卡超额，分摊不含他人已占用的共享池');
+setup();
+main = openMain('主卡甲', '138-0000-7053');
+sub = openSub('副卡乙', '138-0000-7054', main.id);
+BSS.simUsage(main.id, { data: 8, voice: 0, sms: 0, voiceIn: 0 });
+BSS.simUsage(sub.id, { data: 5, voice: 0, sms: 0, voiceIn: 0 });
+assert(BSS.r2(BSS.num(sub.poolUsed && sub.poolUsed.data)) === 2, '副卡 poolUsed 2（池只剩 2GB）');
+assert(BSS.quota(sub).data === 2, '副卡额度 2');
+assert(sub.usage.data === 5, '副卡记下 5GB 用量');
+var bdSub = BSS.usageBreakdown(sub, 'data');
+var srSub = shareRow(bdSub);
+assert(srSub && srSub.amt === 2 && srSub.used === 2, '副卡分摊：共享套餐 2/2，不是 5/10');
+assert(bdSub.over === 3, '副卡分摊超额 3GB');
+assert(bdSub.over === BSS.r2(Math.max(0, sub.usage.data - BSS.effectiveQuota(sub).data)), '副卡分摊超额等于 usage-quota');
+var bdHost = BSS.usageBreakdown(main, 'data');
+var srHost = shareRow(bdHost);
+assert(srHost && srHost.amt === 8 && srHost.used === 8, '主卡分摊：共享套餐 8/8（本卡占用+池剩余）');
+assert(bdHost.over === 0, '主卡未超额');
+BSS.runBilling();
+assert(/超额流量 3/.test(billedDataOver(sub.id)), '出账对副卡记 3GB 超额流量');
+assert(!/超额流量/.test(billedDataOver(main.id) || ''), '出账主卡无超额流量');
 
 console.log('撤单恢复绑定；旧数据仍能加载');
 setup();
