@@ -54,7 +54,7 @@ global.alert = function () {};
 var html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 var m = html.match(/<script>([\s\S]*)<\/script>/);
 if (!m) throw new Error('no script in index.html');
-var BSS = new Function('window', 'document', 'localStorage', m[1] + '\nreturn {getS:function(){return S},seed:seed,ensureFields:ensureFields,openAccount:openAccount,orderAddon:orderAddon,cancelAddon:cancelAddon,runBilling:runBilling,byId:byId,addonCat:addonCat,ADDON_CATS:ADDON_CATS,setCredit:setCredit,setStatus:setStatus,hasInfCredit:hasInfCredit,hasFullWaive:hasFullWaive,isFullWaiveAddon:isFullWaiveAddon,isInfAddon:isInfAddon,creditText:creditText,availText:availText,overCredit:overCredit,genAddonLabel:genAddonLabel,addonSpec:addonSpec,addonWaives:addonWaives,activeAddons:activeAddons,simUsage:simUsage,advanceSimDay:advanceSimDay,changePlan:changePlan,addMonthsM:addMonthsM,num:num,r2:r2};')(window, document, localStorage);
+var BSS = new Function('window', 'document', 'localStorage', m[1] + '\nreturn {getS:function(){return S},seed:seed,ensureFields:ensureFields,openAccount:openAccount,orderAddon:orderAddon,cancelAddon:cancelAddon,runBilling:runBilling,byId:byId,addonCat:addonCat,ADDON_CATS:ADDON_CATS,setCredit:setCredit,setStatus:setStatus,hasInfCredit:hasInfCredit,hasFullWaive:hasFullWaive,isFullWaiveAddon:isFullWaiveAddon,isInfAddon:isInfAddon,creditText:creditText,availText:availText,overCredit:overCredit,genAddonLabel:genAddonLabel,addonSpec:addonSpec,addonWaives:addonWaives,activeAddons:activeAddons,simUsage:simUsage,advanceSimDay:advanceSimDay,changePlan:changePlan,schedulePlan:schedulePlan,applyPendingPlans:applyPendingPlans,applyPendingAddons:applyPendingAddons,nextCycleDate:nextCycleDate,today:today,addMonthsM:addMonthsM,num:num,r2:r2};')(window, document, localStorage);
 
 var failed = 0;
 function assert(cond, msg) {
@@ -78,6 +78,12 @@ function giftTxns(cid) {
 }
 function monthBill(cid, month) {
   return (S().bills || []).filter(function (b) { return b.cid === cid && b.month === month && b.note === '月末出账'; })[0];
+}
+function pendingPlanBill(cid, month) {
+  return (S().bills || []).filter(function (b) { return b.cid === cid && (!month || b.month === month) && b.note === '预约套餐生效'; })[0];
+}
+function earnPts(cid, reasonRe) {
+  return (S().pointLogs || []).filter(function (p) { return p.cid === cid && reasonRe.test(String(p.reason || '')); }).reduce(function (s, p) { return s + p.delta; }, 0);
 }
 function billLine(bill, re) {
   return bill && (bill.items || []).filter(function (i) { return re.test(String(i.name)); })[0];
@@ -245,6 +251,96 @@ var mE3 = S().month;
 BSS.runBilling();
 var bE3 = monthBill(cE.id, mE3);
 assert(!!bE3 && bE3.total > 0, '退订后次月账单恢复收费，合计 ' + (bE3 && bE3.total));
+
+console.log('预约全免与预约套餐同一天生效：套餐费也应全免');
+setup();
+pushAddon({ id: 'AFX', name: '全免体验', cat: '话费无限减免' });
+var oJ = BSS.openAccount({ name: '同日甲', phone: '138-0000-8720', planId: 'PL1', prepay: 400, levelId: 'LV1' });
+var cJ = oJ.cust;
+var balJ0 = cJ.balance;
+var ptsJ0 = cJ.points || 0;
+BSS.orderAddon(cJ.id, 'AFX', [], null, 'next');
+BSS.schedulePlan(cJ.id, 'PLM');
+cJ = cust(cJ.id);
+assert(!BSS.hasFullWaive(cJ), '出账前全免包尚未生效');
+assert(cJ.planId === 'PL1', '出账前仍是畅享39');
+assert(!!cJ.pendingPlan && (cJ.pendingAddons || []).length === 1, '套餐和全免包都已预约下周期');
+var mJ1 = S().month;
+BSS.runBilling();
+cJ = cust(cJ.id);
+var bJ1 = monthBill(cJ.id, mJ1);
+assert(!!bJ1 && bJ1.total >= 0 && !billLine(bJ1, /话费无限减免/), '生效前当月月末出账不提前全免');
+assert(BSS.hasFullWaive(cJ), '出账跨月后全免包已生效');
+assert(cJ.planId === 'PLM', '出账跨月后套餐已换成畅享59');
+var pbJ = pendingPlanBill(cJ.id, S().month);
+assert(!!pbJ, '有预约套餐生效账单');
+assert(billLine(pbJ, /套餐费（预约套餐生效）：畅享59元/), '账单列出 59 元套餐费');
+assert(billLine(pbJ, /话费无限减免（账单费用全免）/), '同一天生效的套餐费有全免行');
+assert(Math.abs(pbJ.total) < 1e-6, '预约套餐生效账单合计 0，实际 ' + (pbJ && pbJ.total));
+assert(Math.abs(cJ.balance - balJ0) < 1e-6, '余额不因这笔套餐费减少，现 ' + cJ.balance + ' 开户后 ' + balJ0);
+var revNew = S().monthRevenue[S().month] || 0;
+assert(Math.abs(revNew) < 1e-6, '已全免的 59 不计入新账期收入，现 ' + revNew);
+assert(earnPts(cJ.id, /变更套餐（预约生效）消费积分/) === 0, '已全免的金额不发消费积分');
+assert((cJ.points || 0) - ptsJ0 < 59, '积分增加不含已全免的 59 元套餐费，现 Δ' + ((cJ.points || 0) - ptsJ0));
+
+console.log('打开系统到期自动生效：同日预约全免+套餐变更，套餐费同样全免');
+setup();
+pushAddon({ id: 'AFX', name: '全免体验', cat: '话费无限减免' });
+var oK = BSS.openAccount({ name: '同日乙', phone: '138-0000-8721', planId: 'PL1', prepay: 400, levelId: 'LV1' });
+var cK = oK.cust;
+var balK0 = cK.balance;
+BSS.orderAddon(cK.id, 'AFX', [], null, 'next');
+BSS.schedulePlan(cK.id, 'PLM');
+cK = cust(cK.id);
+var ndK = BSS.nextCycleDate();
+S().month = ndK.slice(0, 7);
+S().day = ndK;
+S().cycleMonth = ndK.slice(0, 7);
+assert(!BSS.hasFullWaive(cK), '手动拨到下周期、尚未执行生效时仍不全免');
+BSS.applyPendingAddons('跨月自动生效', ndK);
+BSS.applyPendingPlans('到期自动生效', ndK);
+cK = cust(cK.id);
+assert(BSS.hasFullWaive(cK), '打开系统路径下全免包已生效');
+assert(cK.planId === 'PLM', '打开系统路径下套餐已换成畅享59');
+var pbK = pendingPlanBill(cK.id, S().month);
+assert(!!pbK && Math.abs(pbK.total) < 1e-6, '打开系统到期生效的套餐费合计 0，实际 ' + (pbK && pbK.total));
+assert(billLine(pbK, /话费无限减免（账单费用全免）/), '打开系统路径也有全免行');
+assert(Math.abs(cK.balance - balK0) < 1e-6, '打开系统路径余额不因 59 元套餐费减少');
+assert(earnPts(cK.id, /变更套餐（预约生效）消费积分/) === 0, '打开系统路径已全免金额不发消费积分');
+
+console.log('全免包不适用变更后的套餐：未能生效，套餐费不减免');
+setup();
+pushAddon({ id: 'AFX39', name: '仅39全免', cat: '话费无限减免', applicablePlans: ['PL1'] });
+var oL = BSS.openAccount({ name: '不适配丙', phone: '138-0000-8722', planId: 'PL1', prepay: 400, levelId: 'LV1' });
+var cL = oL.cust;
+var balL0 = cL.balance;
+BSS.orderAddon(cL.id, 'AFX39', [], null, 'next');
+BSS.schedulePlan(cL.id, 'PLM');
+var mL1 = S().month;
+BSS.runBilling();
+cL = cust(cL.id);
+assert(!BSS.hasFullWaive(cL), '全免包不适用畅享59，未能生效');
+assert(cL.planId === 'PLM', '套餐仍换成畅享59');
+var pbL = pendingPlanBill(cL.id, S().month);
+assert(!!pbL && Math.abs(pbL.total - 59) < 1e-6, '不适配时套餐费不减免，合计 ' + (pbL && pbL.total));
+assert(!billLine(pbL, /话费无限减免/), '不适配时没有全免行');
+assert(Math.abs(cL.balance - (balL0 - 59)) < 1e-6, '不适配时余额扣除 59，现 ' + cL.balance);
+assert(logs(cL.id, '可选包生效').some(function (l) { return /未能生效/.test(l.desc || ''); }), '有预约包未能生效的记录');
+
+console.log('对照：全免已生效后再预约套餐生效，59 仍全免（原路径）');
+setup();
+pushAddon({ id: 'AFX', name: '全免体验', cat: '话费无限减免' });
+var oM = BSS.openAccount({ name: '已生效丁', phone: '138-0000-8723', planId: 'PL1', prepay: 400, levelId: 'LV1' });
+var cM = oM.cust;
+var balM0 = cM.balance;
+BSS.orderAddon(cM.id, 'AFX', [], null, 'now');
+BSS.schedulePlan(cM.id, 'PLM');
+BSS.runBilling();
+cM = cust(cM.id);
+var pbM = pendingPlanBill(cM.id, S().month);
+assert(BSS.hasFullWaive(cM), '出账前已生效的全免包仍在');
+assert(!!pbM && Math.abs(pbM.total) < 1e-6, '已生效全免下预约套餐费合计 0');
+assert(Math.abs(cM.balance - balM0) < 1e-6, '已生效全免下余额不因 59 减少');
 
 console.log('订购前已产生的欠费不清掉；全免不给无限额度');
 setup();

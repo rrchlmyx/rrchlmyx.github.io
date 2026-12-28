@@ -544,8 +544,10 @@ function cancelPendingAddon(cid,pid){return withUndo('退订',cid,function(){var
 function doCancelPendingAddon(cid,pid){wrap(function(){cancelPendingAddon(cid,pid);toast('已退订，未产生费用')},cid)}
 // 跨月（出账切换账期 / 打开页面时账期已到）时让预约的可选包生效并扣费。
 // 日历对齐只改 S.month、不改 cycleMonth，避免打开页面时因跨月对齐而扣费。
-function applyPendingAddons(via){var n=0,cm=cycleMonth();S.customers.forEach(function(c){if(!(c.pendingAddons||[]).length)return;if(c.status==='销户'){c.pendingAddons=[];return}var due=c.pendingAddons.filter(function(p){return p.effMonth<=cm});if(!due.length)return;c.pendingAddons=c.pendingAddons.filter(function(p){return p.effMonth>cm});
- due.forEach(function(p){var a=byId(S.addons,p.aid);try{if(!a)throw new Error('可选包已被删除');withCampSel(p.camps||[],function(){orderAddon_raw(c.id,p.aid,p.extra||{},Object.assign({via:via},p))});n++}catch(e){addLog('可选包生效',c.id,'预约的可选包 '+(a?a.name:p.aid)+' 未能生效：'+e.message+'，预约作废（未扣费）')}})});if(n)save();return n}
+// 与预约套餐同一天生效时先走本函数（见 applyPendingAddons / applyPendingPlans 的调用顺序）：全免包先生效，随后的套餐费才能全免。同一天还有其它预约包时，全免包优先生效。若同日预约的新套餐不适用该包，则本包未能生效、不提前全免。
+function applyPendingAddons(via,refDate){var n=0,cm=cycleMonth(),rd=refDate||((S.month||'')+'-01');S.customers.forEach(function(c){if(!(c.pendingAddons||[]).length)return;if(c.status==='销户'){c.pendingAddons=[];return}var due=c.pendingAddons.filter(function(p){return p.effMonth<=cm});if(!due.length)return;c.pendingAddons=c.pendingAddons.filter(function(p){return p.effMonth>cm});
+ due.sort(function(x,y){return (isFullWaiveAddon(byId(S.addons,x.aid))?0:1)-(isFullWaiveAddon(byId(S.addons,y.aid))?0:1)});
+ due.forEach(function(p){var a=byId(S.addons,p.aid);try{if(!a)throw new Error('可选包已被删除');var planId=c.planId,pp=c.pendingPlan;if(pp&&pp.effDate&&pp.effDate<=rd)planId=pp.planId;if(!addonPlanOk(a,planId))throw new Error('该可选包不适用客户当前套餐（无适用该套餐的可选包）');withCampSel(p.camps||[],function(){orderAddon_raw(c.id,p.aid,p.extra||{},Object.assign({via:via},p))});n++}catch(e){addLog('可选包生效',c.id,'预约的可选包 '+(a?a.name:p.aid)+' 未能生效：'+e.message+'，预约作废（未扣费）')}})});if(n)save();return n}
 function pendingAddonsHtml(c,live){return (c.pendingAddons||[]).map(function(p){var a=byId(S.addons,p.aid);if(!a)return '';var ex=p.extra||{};
  return '<div style="border:1px dashed var(--line);border-radius:8px;padding:10px 12px;margin-bottom:10px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><b>'+esc(a.name)+'</b><span class="badge b-pri">'+esc(cycleText(a))+'</span><span class="badge b-warn">待生效</span><span>'+money(a.price)+'</span><span class="muted" style="font-size:12px">订购：'+esc(p.t)+(p.op?' · '+esc(p.op):'')+'</span><span style="flex:1"></span>'+(live&&!isStopped(c)?'<button class="btn s d" onclick="doCancelPendingAddon(\''+c.id+'\',\''+p.id+'\')">退订</button>':'')+'</div><div class="muted" style="font-size:12px;margin-bottom:6px">生效时间：'+esc(p.effDate)+' · 生效方式：下周期生效 · 有效期：'+esc(addonValidText(a))+'（从生效当月起算）</div><div class="kv"><div>类别</div><div>'+esc(addonCat(a))+'</div>'+(ex.iptvAcct?'<div>IPTV 账号</div><div class="mono">'+esc(ex.iptvAcct)+'</div><div>IPTV 密码</div><div class="mono">'+esc(ex.iptvPwd||'-')+'</div>':'')+(ex.fxNo?'<div>固话号码</div><div class="mono">'+esc(ex.fxNo)+'</div>':'')+(ex.addr?'<div>安装地址</div><div>'+esc(ex.addr)+'</div>':'')+((p.camps||[]).length?'<div>参加活动</div><div>'+esc(p.camps.map(function(id){var x=byId(S.campaigns,id);return x?x.name:id}).join('、'))+'（生效时计算）</div>':'')+'<div>费用</div><div>本月不扣费，'+esc(p.effDate)+' 生效时扣费</div></div></div>'}).join('')}
 var _campAid='';
@@ -797,12 +799,12 @@ function applyPendingPlans(via,refDate){var n=0;S.customers.forEach(function(c){
   c.planId=pl.id;n++;var bindNote='';
   if(isSubPlan(pl)){try{applyMainBind(c,pl,p.mainCid);bindNote='，副卡共用主卡 '+(byId(S.customers,c.mainCid)||{}).phone}catch(be){delete c.mainCid;bindNote='，副卡共享未生效：'+be.message}}
   else{applyMainBind(c,pl,'');if(isSubPlan(old))bindNote='，已停止副卡共享'}
-  var fee0=r2(num(pl.fee)),fm=p.effDate.slice(0,7),fee=fee0,cr=null;
+  var fee0=r2(num(pl.fee)),fm=p.effDate.slice(0,7),fee=fee0,cr=null,pbill=null;
   withCampSel(firstCamp(p.camps||[]),function(){cr=applyCamps('变更套餐',c,pl.id,fee0);fee=r2(Math.max(0,fee0-cr.discount));c.gifts=(c.gifts||[]).concat(cr.gifts);
-   if(fee0>0){c.balance=r2(c.balance-fee);addTxn(c.id,'扣费',-fee,'套餐费（预约套餐生效）：'+pl.name+(cr.discount?'（优惠 '+money(cr.discount)+'）':''));addRevenue(fee);var pbill={no:bizNo('ZD'),t:nowStr(),month:fm,cid:c.id,items:[{name:'套餐费（预约套餐生效）：'+pl.name,amt:fee0}].concat(cr.discount?[{name:'活动优惠',amt:-cr.discount}]:[]),total:fee,note:'预约套餐生效'};S.bills.unshift(pbill);settleFullWaiveBill(c,pbill);if(pbill.total>0)earn(c,pbill.total,'变更套餐（预约生效）消费积分')}});
+   if(fee0>0){c.balance=r2(c.balance-fee);addTxn(c.id,'扣费',-fee,'套餐费（预约套餐生效）：'+pl.name+(cr.discount?'（优惠 '+money(cr.discount)+'）':''));addRevenue(fee);pbill={no:bizNo('ZD'),t:nowStr(),month:fm,cid:c.id,items:[{name:'套餐费（预约套餐生效）：'+pl.name,amt:fee0}].concat(cr.discount?[{name:'活动优惠',amt:-cr.discount}]:[]),total:fee,note:'预约套餐生效'};S.bills.unshift(pbill);settleFullWaiveBill(c,pbill);if(pbill.total>0)earn(c,pbill.total,'变更套餐（预约生效）消费积分')}});
   if(cr&&cr.applied.length)addLog('营销活动',c.id,'预约套餐生效命中活动：'+cr.applied.join('；'));
   c.paidMonth=fm;c.planFeePaidMonth=fm;
-  addLog('套餐预约生效',c.id,'套餐预约生效（'+via+'）：'+(old?old.name:'-')+' → '+pl.name+'，'+p.effDate+' 起按新套餐，扣除套餐费 '+money(fee)+'，余额 '+money(c.balance)+'（预约：'+p.t+' '+(p.op||'')+'）'+(planLevelOf(pl)?'，会员级别调整为 '+planLevelOf(pl).name:'')+bindNote);
+  addLog('套餐预约生效',c.id,'套餐预约生效（'+via+'）：'+(old?old.name:'-')+' → '+pl.name+'，'+p.effDate+' 起按新套餐，扣除套餐费 '+money(pbill?pbill.total:fee)+'，余额 '+money(c.balance)+'（预约：'+p.t+' '+(p.op||'')+'）'+(planLevelOf(pl)?'，会员级别调整为 '+planLevelOf(pl).name:'')+bindNote);
   applyPlanLevel(c,pl,'套餐级别','套餐预约生效「'+pl.name+'」');
   syncWaives(c,'预约套餐生效');syncPtGifts(c,'预约套餐生效');syncCoupons(c,'预约套餐生效');
   if(c.status==='在网'&&overCredit(c)){c.status='欠费停机';addLog('停机',c.id,'预约套餐生效扣费后余额 '+money(c.balance)+'，超出信用额度，欠费停机')}});if(n)save();return n}
@@ -887,7 +889,7 @@ function runBilling(){
  S.customers.forEach(function(c){c.usage=emptyUsage();c.poolUsed=emptyPool();c.addons=(c.addons||[]).filter(function(x){var a=byId(S.addons,x.aid);return a&&(a.cycle==='包月'||a.cycle==='包日'||!!x.endMonth)});c.gifts=(c.gifts||[]).filter(function(g){return g.month>m});c.dayPackUsedMonth={data:0,voice:0,sms:0};c.dayPacks={}});
  var lr=runLevelEval(m,'出账自动评估');
  applyBaoDiLevels('月末出账赠送会员级别');
- S.month=nextMonth(m);S.day=S.month+'-01';S.cycleMonth=S.month;addLog('账期','','账期切换至 '+S.month+'，模拟日期 '+S.day); applyPendingPlans('月末出账',S.month+'-01');applyPendingAddons('月末出账');chargeDayPacksNewMonth();var ir=processInstalls('月末出账');
+ S.month=nextMonth(m);S.day=S.month+'-01';S.cycleMonth=S.month;addLog('账期','','账期切换至 '+S.month+'，模拟日期 '+S.day); applyPendingAddons('月末出账',S.month+'-01');applyPendingPlans('月末出账',S.month+'-01');chargeDayPacksNewMonth();var ir=processInstalls('月末出账');
  var nStop=checkCredit('账期切换信用额度检查');if(nStop)stopped+=nStop;
  save();return {cnt:cnt,total:r2(total),stopped:stopped,month:m,level:lr};
 }
@@ -1691,7 +1693,7 @@ function delOperator(id){var o=byId(S.operators,id);if(!o)return false;if(o.stat
  if(!cf('确认删除操作员「'+o.name+'」？历史受理记录中的姓名会保留。',function(){delOperator(id)}))return false;S.operators=S.operators.filter(function(x){return x.id!==id});addLog('配置','','删除操作员 '+o.no+' '+o.name);save();render();return true}
 
 /* ========== 启动 ========== */
-if(!load()){seed();ensureFields(S);syncCalendarThenCredit();save()}else{ensureFields(S);checkCredit('信用额度到期检查');applyPendingPlans('到期自动生效',today());applyPendingAddons('跨月自动生效');syncCalendarThenCredit();save()}
+if(!load()){seed();ensureFields(S);syncCalendarThenCredit();save()}else{ensureFields(S);checkCredit('信用额度到期检查');applyPendingAddons('跨月自动生效',today());applyPendingPlans('到期自动生效',today());syncCalendarThenCredit();save()}
 var _ir0=processInstalls('打开系统自动执行');
 render();if(_ir0.n)toast('已自动返还到期活动款 '+_ir0.n+' 期，共 '+money(_ir0.sum));
 </script>
