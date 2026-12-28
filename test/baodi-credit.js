@@ -377,8 +377,8 @@ function freezeNovLedger() {
 function bootSaved() {
   BSS.ensureFields(S());
   BSS.checkCredit('信用额度到期检查');
+  BSS.applyPendingAddons('跨月自动生效', BSS.today());
   BSS.applyPendingPlans('到期自动生效', BSS.today());
-  BSS.applyPendingAddons('跨月自动生效');
   BSS.syncCalendarThenCredit();
 }
 
