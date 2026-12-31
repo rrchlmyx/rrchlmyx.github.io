@@ -1037,7 +1037,7 @@ function previewOpen(){var pl=byId(S.plans,fv('o_plan'));if(!pl||!$('o_prev'))re
  if($('o_cb')&&$('o_cb').getAttribute('data-plan')!==pl.id){$('o_cb').innerHTML=campBoxHtml('开户',pl.id,null);$('o_cb').setAttribute('data-plan',pl.id)}
  toggleMainPick(pl.id,'o_main_wrap');
  var lvEl=$('o_lv'),want=planLevelOf(pl);
- if(lvEl){if(want){lvEl.value=want.id;lvEl.disabled=true}else{lvEl.disabled=false}}
+ if(lvEl){if(want){lvEl.value=want.id;lvEl.disabled=true}else{var def=defaultLevel();lvEl.value=def?def.id:'';lvEl.disabled=false}}
  $('o_prev').innerHTML='<b>套餐内容：</b>'+esc(itemsText(pl.items))+'<br><b>超额资费：</b>'+overText(pl.over)+(want?'<br><b>会员级别：</b>办理本套餐后自动调整为 '+esc(want.name)+'（开户时不可另选）':'<br><b>会员级别：</b>本套餐不指定级别，开户时按上方所选客户级别')+(isSubPlan(pl)?'<br><b style="color:var(--bad)">副卡套餐：必须选择主卡号码</b>，办理后共用主卡套餐内流量、通话、短信/彩信（不共享余额、月租、信用额度和会员级别）。未选择主卡不能开户。':'')+'<br>开户时从预存中扣除首月月租（勾选的活动优惠后）。'}
 function dlgCust(cid){closeModal();sub.cdC=cid;sub.cdQ='';go('custdetail')}
 function dlgCustModal(cid){
