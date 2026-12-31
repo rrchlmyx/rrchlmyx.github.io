@@ -124,7 +124,7 @@ assert((o1.cust.levelHist || []).some(function (x) {
   return x.how === '套餐级别' && x.to === '全球通金卡';
 }), '开户级别历史含套餐级别：' + histHow(o1.cust).join('；'));
 
-console.log('立即变更：含降级；无级别套餐保持当前级别');
+console.log('立即变更：含降级；无级别套餐调整为默认普通客户');
 setup();
 var o2 = BSS.openAccount({ name: '变更丙', phone: '138-0000-9103', planId: 'PL3', prepay: 800, levelId: 'LV1' });
 assert(lv(o2.cust).id === 'LV3', '先开户到金卡');
@@ -133,7 +133,7 @@ var c2 = cust(o2.cust.id);
 assert(lv(c2).id === 'LV2', '立即变更为银卡套餐后降为全球通银卡，现 ' + lv(c2).name);
 BSS.changePlan(c2.id, 'PL0');
 c2 = cust(c2.id);
-assert(lv(c2).id === 'LV2', '改到不指定级别的套餐后保持银卡，现 ' + lv(c2).name);
+assert(lv(c2).id === 'LV1', '改到不指定级别的套餐后变为普通客户，现 ' + lv(c2).name);
 
 console.log('下周期生效：生效前不改级别；取消预约保持原级别；生效后才改');
 setup();
