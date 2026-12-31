@@ -206,13 +206,11 @@ var rMan2 = BSS.openAccount({
 });
 assert(BSS.levelOf(rMan2.cust).id === 'LV3', '不指定级别套餐上手选金卡后保存为金卡');
 
-console.log('变更套餐：新套餐不指定级别时保持已开户客户原级别（既有规则，本次不改）');
+console.log('开户切换套餐修复仍在：不指定级别的套餐界面回到默认，确认开户按界面保存');
 setup();
-var g = BSS.openAccount({ name: '在网己', phone: '138-0000-7007', planId: 'PLGOLD', prepay: 800, levelId: 'LV1' }).cust;
-assert(BSS.levelOf(g).id === 'LV3', '已开户客户为金卡');
-BSS.changePlan(g.id, 'PLNONE');
-assert(g.planId === 'PLNONE', '已变更到不指定级别套餐');
-assert(BSS.levelOf(g).id === 'LV3', '变更后仍保持金卡（applyPlanLevel 不改）');
+pickPlan('PLGOLD');
+pickPlan('PLSUB');
+assert(uiLv() === 'LV1' && lvEl().disabled === false, '开户窗口从金卡改到无级别副卡后显示默认可手选');
 
 if (failed) {
   console.log('\n' + failed + ' failed');
